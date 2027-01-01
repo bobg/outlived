@@ -104,7 +104,7 @@ func ScrapeDay(ctx context.Context, client *http.Client, m time.Month, d int, on
 			//   - https://github.com/bobg/outlived/issues/47
 			//   - https://github.com/bobg/outlived/issues/45
 			switch href {
-			case "/wiki/Wright_brothers", "/wiki/The_Andrews_Sisters", "/wiki/Billy_the_Kid":
+						case "/wiki/Wright_brothers", "/wiki/The_Andrews_Sisters", "/wiki/Billy_the_Kid", "/wiki/Julius_and_Ethel_Rosenberg", "Julius_and_Ethel_Rosenberg":
 				continue
 			}
 
