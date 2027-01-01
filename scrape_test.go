@@ -330,3 +330,93 @@ func TestParsePerson(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePersonWithoutInfoBoxIntro(t *testing.T) {
+	cases := []struct {
+		name         string
+		srcfile      string
+		html         string
+		title        string
+		wantFullname string
+		wantBorn     [3]int
+		wantDied     [3]int
+		wantErrStr   string
+	}{
+		{
+			name:         "issue 55: fuller bolded name and footnote before dates",
+			srcfile:      "testdata/hectorberlioz.html",
+			title:        "Hector Berlioz",
+			wantFullname: "Louis-Hector Berlioz",
+			wantBorn:     [3]int{1803, 12, 11},
+			wantDied:     [3]int{1869, 3, 8},
+		},
+		{
+			name: "fuller bolded name in second paragraph",
+			html: `<html><body><section>` +
+				`<p><i>Hector Berlioz</i> redirects here.</p>` +
+				`<p><b>Louis-Hector Berlioz</b><sup class="reference">[n 1]</sup> (11 December 1803 – 8 March 1869) was a French composer.</p>` +
+				`</section></body></html>`,
+			title:        "Hector Berlioz",
+			wantFullname: "Louis-Hector Berlioz",
+			wantBorn:     [3]int{1803, 12, 11},
+			wantDied:     [3]int{1869, 3, 8},
+		},
+		{
+			name: "partial word match is rejected",
+			html: `<html><body><section>` +
+				`<p><b>John Smithson</b> (11 December 1803 – 8 March 1869) was a composer.</p>` +
+				`</section></body></html>`,
+			title:      "John Smith",
+			wantErrStr: "no suitable intro text",
+		},
+		{
+			name: "no section element with fuller bolded name and footnote",
+			html: `<html><body><p>` +
+				`<b>Johann Sebastian Bach</b><sup class="reference">[1]</sup> (31 March 1685 – 28 July 1750) was a German composer.` +
+				`</p></body></html>`,
+			title:        "Sebastian Bach",
+			wantFullname: "Johann Sebastian Bach",
+			wantBorn:     [3]int{1685, 3, 31},
+			wantDied:     [3]int{1750, 7, 28},
+		},
+	}
+
+	ctx := context.Background()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var raw []byte
+			var err error
+			if c.srcfile != "" {
+				raw, err = ioutil.ReadFile(c.srcfile)
+			} else {
+				raw = []byte(c.html)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := html.Parse(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fullname, _, _, bornY, bornM, bornD, diedY, diedM, diedD, err := parsePerson(ctx, tree, "testHref", c.title)
+			if c.wantErrStr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErrStr) {
+					t.Fatalf("got error %v, want ...%s...", err, c.wantErrStr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fullname != c.wantFullname {
+				t.Errorf("fullname: got %q, want %q", fullname, c.wantFullname)
+			}
+			if [3]int{bornY, bornM, bornD} != c.wantBorn {
+				t.Errorf("born: got %v, want %v", [3]int{bornY, bornM, bornD}, c.wantBorn)
+			}
+			if [3]int{diedY, diedM, diedD} != c.wantDied {
+				t.Errorf("died: got %v, want %v", [3]int{diedY, diedM, diedD}, c.wantDied)
+			}
+		})
+	}
+}

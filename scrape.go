@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bobg/htree"
 	"github.com/pkg/errors"
@@ -269,19 +271,15 @@ func parsePersonWithoutInfoBox(ctx context.Context, tree *html.Node, href, title
 			err = errors.Wrap(err, "converting fullname to text")
 			return
 		}
-		if fullname != title {
+		if !nameMatchesTitle(fullname, title) {
 			continue
 		}
 
-		buf := new(bytes.Buffer)
-		for tNode := bNode.NextSibling; tNode != nil; tNode = tNode.NextSibling {
-			err = htree.WriteText(buf, tNode)
-			if err != nil {
-				err = errors.Wrap(err, "converting intro text to plain text")
-				return
-			}
+		tNodeText, introErr := introTextAfter(bNode)
+		if introErr != nil {
+			err = errors.Wrap(introErr, "converting intro text to plain text")
+			return
 		}
-		tNodeText := buf.String()
 		m := maybeBornDied.FindStringSubmatch(tNodeText)
 		if len(m) == 0 {
 			continue
@@ -346,7 +344,7 @@ func parsePersonWithoutInfoBoxOrSection(ctx context.Context, tree *html.Node, hr
 		if err != nil {
 			return false
 		}
-		return txt == title
+		return nameMatchesTitle(txt, title)
 	})
 	if bNode == nil {
 		err = fmt.Errorf("no infobox or bolded person name in %s", href)
@@ -358,20 +356,12 @@ func parsePersonWithoutInfoBoxOrSection(ctx context.Context, tree *html.Node, hr
 		err = errors.Wrap(err, "converting fullname to text")
 		return
 	}
-	if fullname != title {
-		err = fmt.Errorf(`found fullname "%s", which does not match title "%s"`, fullname, title)
+
+	tNodeText, err := introTextAfter(bNode)
+	if err != nil {
+		err = errors.Wrap(err, "converting intro text to plain text")
 		return
 	}
-
-	buf := new(bytes.Buffer)
-	for tNode := bNode.NextSibling; tNode != nil; tNode = tNode.NextSibling {
-		err = htree.WriteText(buf, tNode)
-		if err != nil {
-			err = errors.Wrap(err, "converting intro text to plain text")
-			return
-		}
-	}
-	tNodeText := buf.String()
 
 	m := maybeBornDied.FindStringSubmatch(tNodeText)
 	if len(m) == 0 {
@@ -392,6 +382,61 @@ func parsePersonWithoutInfoBoxOrSection(ctx context.Context, tree *html.Node, hr
 	err = errors.Wrapf(err, "parsing death date in %s", href)
 
 	return
+}
+
+// nameMatchesTitle reports whether a bolded name from an article's intro
+// refers to the given page title. Besides exact equality, a longer form of
+// the name (e.g. "Louis-Hector Berlioz" for "Hector Berlioz") is accepted
+// when the title appears as whole words, not inside another word.
+func nameMatchesTitle(fullname, title string) bool {
+	if fullname == title {
+		return true
+	}
+	if title == "" {
+		return false
+	}
+	for off := 0; off <= len(fullname)-len(title); {
+		rel := strings.Index(fullname[off:], title)
+		if rel < 0 {
+			return false
+		}
+		idx := off + rel
+		end := idx + len(title)
+		var leftRune, rightRune rune
+		if idx > 0 {
+			leftRune, _ = utf8.DecodeLastRuneInString(fullname[:idx])
+		}
+		if end < len(fullname) {
+			rightRune, _ = utf8.DecodeRuneInString(fullname[end:])
+		}
+		leftOK := idx == 0 || !isLetterOrDigit(leftRune)
+		rightOK := end == len(fullname) || !isLetterOrDigit(rightRune)
+		if leftOK && rightOK {
+			return true
+		}
+		off = idx + 1
+	}
+	return false
+}
+
+func isLetterOrDigit(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// introTextAfter returns the plain text following a bolded name in an intro
+// paragraph, skipping <sup> footnote markers (e.g. "[n 1]") that otherwise
+// intervene between the name and the parenthesized birth and death dates.
+func introTextAfter(bNode *html.Node) (string, error) {
+	buf := new(bytes.Buffer)
+	for tNode := bNode.NextSibling; tNode != nil; tNode = tNode.NextSibling {
+		if tNode.Type == html.ElementNode && tNode.DataAtom == atom.Sup {
+			continue
+		}
+		if err := htree.WriteText(buf, tNode); err != nil {
+			return "", err
+		}
+	}
+	return buf.String(), nil
 }
 
 var nameRegex = regexp.MustCompile(`[^/]+$`)
